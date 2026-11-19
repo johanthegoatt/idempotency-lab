@@ -171,11 +171,16 @@ export function planRequest(store, { rawKey, fingerprint, scope = "", now, requi
       return { action: "respond", response: problem(422, "key-reused", "Idempotency-Key is already used",
         "This key was already used with a different request payload. Use a new key for a new request.") };
     case "in-flight": {
-      // The lease only bounds the worst case; a healthy request finishes far
-      // sooner. One second is the smallest wait Retry-After can express.
+      // Retry-After is the lease still left on the in-flight request, rounded
+      // up to whole seconds (RFC 9110 Retry-After takes a delay in seconds), so
+      // a client that honours it stops hammering a request that still holds the
+      // key. One second is the smallest the header can express; the lease only
+      // bounds the worst case, so a healthy request usually frees the key
+      // sooner. The draft's 409 says to retry once this request completes.
+      const seconds = Math.max(1, Math.ceil(outcome.retryAfterMs / 1000));
       return { action: "respond", response: problem(409, "in-flight", "A request is outstanding for this Idempotency-Key",
-        "The first request with this key has not finished. Retry after it completes.",
-        { "retry-after": "1" }) };
+        `The first request with this key has not finished. Retry after it completes, in up to ${seconds} second${seconds === 1 ? "" : "s"}.`,
+        { "retry-after": String(seconds) }) };
     }
     case "replay": {
       const saved = outcome.response;
