@@ -43,7 +43,7 @@ in it, so the middleware and the in-browser console run the same code.
 | key missing on a guarded method | `400` problem+json | draft 2.7 |
 | key not a Structured Field String, or over 255 chars | `400` | draft 2.1, Stripe's 255 limit |
 | key seen before with a different payload | `422` | draft 2.7 |
-| key seen before, first request still running | `409` + `Retry-After: 1` | draft 2.7 |
+| key seen before, first request still running | `409` + `Retry-After: <lease left>` | draft 2.7 |
 | key seen before, finished | saved response + `Idempotent-Replayed: true` | Stripe |
 | new key | run the handler under a lease | |
 
@@ -59,7 +59,10 @@ Details that are easy to get wrong:
   key would otherwise answer 409 forever. After `leaseMs` the next retry takes the key over,
   and the dead worker's late `complete()` is rejected because its token is stale. The page has
   a slider for the lease: drop it below the slow path and duplicates come back on the keyed
-  side, which is the failure the lease length has to be chosen against.
+  side, which is the failure the lease length has to be chosen against. The `409` sends
+  `Retry-After` set to the lease still left on the in-flight request (rounded up to whole
+  seconds, RFC 9110), not a flat `1`, so a client that honours it waits out the real request
+  instead of hammering a key that is still held.
 - **What gets saved.** Following Stripe's documented behaviour, whatever response the handler
   finishes with is saved and replayed, including a 5xx, because a handler that returned an
   error may still have done part of its work. A handler that throws before responding never
