@@ -48,7 +48,8 @@ test("planRequest maps outcomes to the draft's status codes", () => {
 
   const busy = planRequest(store, { ...base, rawKey: '"k1"', now: 1 });
   assert.equal(busy.response.status, 409);
-  assert.equal(busy.response.headers["retry-after"], "1");
+  // Default 30s lease started at now:0, so at now:1 there are ~30s left.
+  assert.equal(busy.response.headers["retry-after"], "30");
 
   const reused = planRequest(store, { ...base, rawKey: '"k1"', fingerprint: "other" });
   assert.equal(reused.response.status, 422);
@@ -66,4 +67,22 @@ test("keys are scoped per caller", () => {
   const bob = planRequest(store, { rawKey: "order-1", fingerprint: "b", scope: "bob", now: 0 });
   assert.equal(alice.action, "execute");
   assert.equal(bob.action, "execute");
+});
+
+test("409 Retry-After counts down the real remaining lease, not a fixed second", () => {
+  const store = createStore({ leaseMs: 10_000 });
+  const base = { fingerprint: "fp", rawKey: '"lease"' };
+  const run = planRequest(store, { ...base, now: 0 });
+  assert.equal(run.action, "execute");
+
+  // 2s in: 8s of lease left -> Retry-After 8.
+  const early = planRequest(store, { ...base, now: 2_000 });
+  assert.equal(early.response.headers["retry-after"], "8");
+
+  // 9.3s in: 0.7s left, rounds up to the 1s floor.
+  const late = planRequest(store, { ...base, now: 9_300 });
+  assert.equal(late.response.headers["retry-after"], "1");
+
+  // The header never exceeds the lease length.
+  assert.ok(Number(early.response.headers["retry-after"]) <= 10);
 });
